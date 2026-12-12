@@ -62,8 +62,8 @@ T_IDXS = np.array(T_IDXS_LST)
 FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 COMFORT_BRAKE = 2.5
-STOP_DISTANCE = 6.0
-# Edge CN: 3.9 m zero-speed planning baseline; full 6 m at 10 m/s.
+STOP_DISTANCE = 5.0
+# Edge CN: 3.25 m zero-speed planning baseline; full 5 m at 10 m/s.
 STOP_DISTANCE_LOW_FACTOR = 0.65
 STOP_DISTANCE_FULL_V = 10.0
 CRUISE_MIN_ACCEL = -1.2
