@@ -11,7 +11,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource, get_T_FOLLOW
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.radar_lead_filter import FilteredLead, RadarLeadFilter, get_vision_lead, lead_from_vision
 from openpilot.selfdrive.controls.lib.radar_fallback import highway_radar_fallback_enabled, radar_state_degraded
@@ -20,6 +20,7 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+from openpilot.sunnypilot.selfdrive.car.edge_traffic import traffic_headway, traffic_weight
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -76,6 +77,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     LongitudinalPlannerSP.__init__(self, self.CP, CP_SP, self.mpc)
     self.fcw = False
     self.dt = dt
+    self.traffic_blend = 0.0
     self.allow_throttle = True
 
     self.a_desired = init_a
@@ -277,9 +279,18 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     if force_slow_decel:
       v_cruise = 0.0
 
-    self.mpc.set_weights(prev_accel_constraint, personality=sm['selfdriveState'].personality)
+    ss = sm['selfdriveState']
+    if self.CP.carFingerprint == 'FORD_EDGE_MK2' and self.CP.openpilotLongitudinalControl and not reset_state and ss.trafficMode:
+      # Ramp in over two seconds; restore the base profile immediately on exit.
+      self.traffic_blend = min(traffic_weight(v_ego), self.traffic_blend + self.dt / 2.0)
+    else:
+      self.traffic_blend = 0.0
+    t_follow = get_T_FOLLOW(ss.personality)
+    if self.traffic_blend:
+      t_follow += self.traffic_blend * (traffic_headway(v_ego) - t_follow)
+    self.mpc.set_weights(prev_accel_constraint, personality=ss.personality, traffic_blend=self.traffic_blend)
     self.mpc.set_cur_state(self.v_desired_filter.x, self.a_desired)
-    self.mpc.update(self._mpc_radar_state(sm), v_cruise, personality=sm['selfdriveState'].personality)
+    self.mpc.update(self._mpc_radar_state(sm), v_cruise, personality=ss.personality, t_follow=t_follow)
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)

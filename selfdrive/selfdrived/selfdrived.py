@@ -31,6 +31,7 @@ from openpilot.sunnypilot.mads.state import State as MadsState
 from openpilot.sunnypilot import get_sanitize_int_param
 from openpilot.sunnypilot.selfdrive.car.car_specific import CarSpecificEventsSP
 from openpilot.sunnypilot.selfdrive.car.cruise_helpers import CruiseHelper
+from openpilot.sunnypilot.selfdrive.car.edge_traffic import EdgeTrafficMode
 from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.controller import IntelligentCruiseButtonManagement
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import adjust_longitudinal_personality, cycle_longitudinal_personality
@@ -216,6 +217,8 @@ class SelfdriveD(CruiseHelper):
     self.car_events_sp = CarSpecificEventsSP(self.CP, self.CP_SP)
 
     CruiseHelper.__init__(self, self.CP)
+    self.edge_traffic = EdgeTrafficMode() if self.CP.carFingerprint == 'FORD_EDGE_MK2' and self.CP.openpilotLongitudinalControl else None
+    self.car_state_time = 0
 
   def update_events(self, CS):
     """Compute onroadEvents from carState"""
@@ -574,33 +577,48 @@ class SelfdriveD(CruiseHelper):
     if CS.gearShifter == car.CarState.GearShifter.park and self.mads.enabled:
       self.events.remove(EventName.canBusMissing)
 
-    CruiseHelper.update(self, CS, self.events_sp, self.experimental_mode)
-
-    gap_button_events = [be for be in CS.buttonEvents if not be.pressed and be.type in (
-      ButtonType.gapAdjustCruise,
-      ButtonType.gapAdjustCruiseIncrease,
-      ButtonType.gapAdjustCruiseDecrease,
-    )]
-    if self.CP.openpilotLongitudinalControl:
-      if gap_button_events:
-        if not self.experimental_mode_switched:
-          button_type = gap_button_events[0].type
-          if button_type == ButtonType.gapAdjustCruiseIncrease:
-            next_personality = adjust_longitudinal_personality(self.personality, 1)
-          elif button_type == ButtonType.gapAdjustCruiseDecrease:
-            next_personality = adjust_longitudinal_personality(self.personality, -1)
-          else:
-            next_personality = cycle_longitudinal_personality(self.personality)
-          if next_personality != self.personality:
-            self.personality = next_personality
-            self.params.put('LongitudinalPersonality', self.personality)
-            self.events.add(EventName.personalityChanged)
-        self.experimental_mode_switched = False
-
+    self._update_gap_button(CS)
     self.icbm.run(CS, self.sm['carControl'], self.sm['longitudinalPlanSP'], self.is_metric)
+
+  def _update_gap_button(self, CS):
+    if not self.CP.openpilotLongitudinalControl:
+      return
+    if self.edge_traffic is not None:
+      # This gesture replaces the experimental-mode shortcut only on the Edge.
+      if not self.car_state_time:
+        # data_sample reused CS_prev. Don't replay its button edges or exit on a single missed frame.
+        return
+      available = CS.canValid and CS.cruiseState.available and not self.CP.passive
+      long_active = self.enabled and self.sm.valid['carControl'] and self.sm.alive['carControl'] and self.sm['carControl'].longActive
+      edges = [be.pressed for be in CS.buttonEvents if be.type == ButtonType.gapAdjustCruise]
+      short_press = self.edge_traffic.update(self.car_state_time, available, long_active, edges)
+      if not available or (edges and not short_press):
+        return
+    else:
+      CruiseHelper.update(self, CS, self.events_sp, self.experimental_mode)
+
+    released = next((be.type for be in CS.buttonEvents if not be.pressed and be.type in (
+      ButtonType.gapAdjustCruise, ButtonType.gapAdjustCruiseIncrease, ButtonType.gapAdjustCruiseDecrease,
+    )), None)
+    if released is None:
+      return
+    if self.experimental_mode_switched:
+      self.experimental_mode_switched = False
+      return
+    if released == ButtonType.gapAdjustCruiseIncrease:
+      next_personality = adjust_longitudinal_personality(self.personality, 1)
+    elif released == ButtonType.gapAdjustCruiseDecrease:
+      next_personality = adjust_longitudinal_personality(self.personality, -1)
+    else:
+      next_personality = cycle_longitudinal_personality(self.personality)
+    if next_personality != self.personality:
+      self.personality = next_personality
+      self.params.put('LongitudinalPersonality', self.personality)
+      self.events.add(EventName.personalityChanged)
 
   def data_sample(self):
     _car_state = messaging.recv_one(self.car_state_sock)
+    self.car_state_time = _car_state.logMonoTime if _car_state else 0
     CS = _car_state.carState if _car_state else self.CS_prev
 
     self.sm.update(0)
@@ -712,6 +730,7 @@ class SelfdriveD(CruiseHelper):
     ss.engageable = not self.events.contains(ET.NO_ENTRY)
     ss.experimentalMode = self.experimental_mode
     ss.personality = self.personality
+    ss.trafficMode = self.edge_traffic is not None and self.edge_traffic.enabled and self.enabled
 
     ss.alertText1 = self.AM.current_alert.alert_text_1
     ss.alertText2 = self.AM.current_alert.alert_text_2

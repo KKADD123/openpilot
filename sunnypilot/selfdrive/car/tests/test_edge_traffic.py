@@ -1,0 +1,91 @@
+import pytest
+
+from openpilot.sunnypilot.selfdrive.car.edge_traffic import EdgeTrafficMode, traffic_headway, traffic_weight
+
+
+class TestEdgeTraffic:
+  def setup_method(self):
+    self.mode = EdgeTrafficMode()
+    self.now = 1_000_000_000
+
+  def sample(self, *edges, ms=10, available=True, active=True):
+    self.now += ms * 1_000_000
+    return self.mode.update(self.now, available, active, list(edges))
+
+  def press(self, ms, active=True):
+    assert not self.sample(True, active=active)
+    while ms > 10:
+      assert not self.sample(active=active)
+      ms -= 10
+    return self.sample(False, ms=ms, active=active)
+
+  def test_short(self):
+    for ms in (67, 69, 110, 129, 499):
+      assert self.press(ms)
+      assert not self.mode.enabled
+      assert not self.sample(False)
+
+  def test_toggle(self):
+    assert not self.press(500)
+    assert self.mode.enabled
+    assert not self.sample(False)
+    assert self.mode.enabled
+    assert not self.press(2700)
+    assert not self.mode.enabled
+
+  def test_short_exits_and_cycles_once(self):
+    self.press(800)
+    assert self.press(110)
+    assert not self.mode.enabled
+    assert not self.sample(False)
+
+  def test_longitudinal_required(self):
+    assert not self.press(600, active=False)
+    assert not self.mode.enabled
+    assert self.press(110, active=False)
+    self.press(600)
+    assert self.mode.enabled
+    self.sample(active=False)
+    assert not self.mode.enabled
+    self.sample(True)
+    self.sample(available=False)
+    assert not self.sample(False)
+
+  def test_unpaired_edges_and_stale_data(self):
+    assert not self.sample(False)
+    self.sample(True)
+    assert not self.sample(False, ms=600)
+    self.sample(True)
+    self.sample(True)
+    assert not self.sample(False)
+    assert not self.sample(True, False)
+    assert not self.press(5100)
+    assert not self.mode.enabled
+
+  def test_no_rearm_or_toggle_across_interruption(self):
+    self.sample(True)
+    for _ in range(30):
+      self.sample()
+    self.sample(active=False)
+    for _ in range(30):
+      self.sample()
+    assert not self.sample(False)
+    assert not self.mode.enabled
+    self.press(550)
+    assert self.mode.enabled
+    assert not EdgeTrafficMode().enabled
+    self.sample(available=False)
+    assert not self.mode.enabled
+
+  def test_profile(self):
+    assert traffic_headway(0) == 0.8
+    assert traffic_headway(20 / 3.6) == pytest.approx(0.9)
+    for kph, expected in ((0, 1), (30, 1), (40, 0.5), (50, 0), (100, 0)):
+      assert traffic_weight(kph / 3.6) == pytest.approx(expected)
+    for base in (0.8, 1.1, 1.4, 1.7):
+      for kph in range(150):
+        v = kph / 3.6
+        gap = base + traffic_weight(v) * (traffic_headway(v) - base)
+        assert 0.8 <= gap <= 1.7
+        if kph >= 50:
+          assert gap == base

@@ -779,6 +779,7 @@ struct SelfdriveState {
   # configurable driving settings
   experimentalMode @10 :Bool;
   personality @11 :LongitudinalPersonality;
+  trafficMode @13 :Bool;  # temporary Edge overlay; personality remains the selected base profile
 
   enum OpenpilotState @0xdbe58b96d2d1ac61 {
     disabled @0;

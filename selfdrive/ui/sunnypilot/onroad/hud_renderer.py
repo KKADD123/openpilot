@@ -19,8 +19,9 @@ from openpilot.selfdrive.ui.sunnypilot.onroad.speed_renderer import SpeedRendere
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer, UI_CONFIG, FONT_SIZES, COLORS, CRUISE_DISABLED_CHAR
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.multilang import multilang, tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.sunnypilot.selfdrive.car.edge_traffic import traffic_weight
 
 SLA_ACTIVE_COLOR = rl.Color(0x91, 0x9b, 0x95, 0xff)
 
@@ -127,6 +128,19 @@ class HudRendererSP(HudRenderer):
 
   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
     self.speed_renderer.render(rect)
+    sm = ui_state.sm
+    if sm.valid['selfdriveState'] and sm.alive['selfdriveState'] and sm['selfdriveState'].trafficMode:
+      active = traffic_weight(sm['carState'].vEgo) > 0
+      if multilang.language.startswith("zh"):
+        label = "交通模式" if active else "交通待机"
+      else:
+        label = "TRAFFIC" if active else "TRAFFIC STANDBY"
+      width = measure_text_cached(self._font_semi_bold, label, 36).x
+      # Keep the road and lead marker clear, beside the set-speed tile.
+      x = rect.x + 100 + UI_CONFIG.set_speed_width_imperial
+      y = rect.y + 80
+      rl.draw_rectangle_rounded(rl.Rectangle(x - 16, y, width + 32, 54), 0.4, 10, COLORS.BLACK_TRANSLUCENT)
+      rl.draw_text_ex(self._font_semi_bold, label, rl.Vector2(x, y + 8), 36, 0, COLORS.WHITE)
 
   def _render(self, rect: rl.Rectangle) -> None:
     super()._render(rect)
