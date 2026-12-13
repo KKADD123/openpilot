@@ -780,6 +780,7 @@ struct SelfdriveState {
   experimentalMode @10 :Bool;
   personality @11 :LongitudinalPersonality;
   trafficMode @13 :Bool;  # temporary Edge overlay; personality remains the selected base profile
+  trafficModeSelected @14 :Bool;  # UI only; can stay true while longitudinal control is disengaged
 
   enum OpenpilotState @0xdbe58b96d2d1ac61 {
     disabled @0;

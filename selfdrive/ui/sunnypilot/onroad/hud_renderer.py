@@ -129,18 +129,37 @@ class HudRendererSP(HudRenderer):
   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
     self.speed_renderer.render(rect)
     sm = ui_state.sm
-    if sm.valid['selfdriveState'] and sm.alive['selfdriveState'] and sm['selfdriveState'].trafficMode:
-      active = traffic_weight(sm['carState'].vEgo) > 0
-      if multilang.language.startswith("zh"):
-        label = "交通模式" if active else "交通待机"
-      else:
-        label = "TRAFFIC" if active else "TRAFFIC STANDBY"
-      width = measure_text_cached(self._font_semi_bold, label, 36).x
-      # Keep the road and lead marker clear, beside the set-speed tile.
-      x = rect.x + 100 + UI_CONFIG.set_speed_width_imperial
-      y = rect.y + 80
-      rl.draw_rectangle_rounded(rl.Rectangle(x - 16, y, width + 32, 54), 0.4, 10, COLORS.BLACK_TRANSLUCENT)
-      rl.draw_text_ex(self._font_semi_bold, label, rl.Vector2(x, y + 8), 36, 0, COLORS.WHITE)
+    if not (sm.valid['selfdriveState'] and sm.alive['selfdriveState']):
+      return
+    ss = sm['selfdriveState']
+    if not (ss.trafficModeSelected or ss.trafficMode):
+      return
+
+    chinese = multilang.language.startswith("zh")
+    if not ss.trafficMode:
+      label = "交通暂停" if chinese else "TRAFFIC PAUSED"
+      color = rl.Color(220, 224, 232, 255)
+    elif traffic_weight(sm['carState'].vEgo) == 0:
+      label = "交通待机" if chinese else "TRAFFIC STANDBY"
+      color = rl.Color(160, 201, 255, 255)
+    else:
+      label = "交通模式" if chinese else "TRAFFIC"
+      color = rl.Color(68, 249, 213, 255)
+
+    # Below MAX: the area to its right belongs to the speed limit and upcoming limit.
+    cx = rect.x + 60 + UI_CONFIG.set_speed_width_imperial / 2
+    y = rect.y + 45 + UI_CONFIG.set_speed_height + 22
+    lines = label.split()
+    size = 52 if chinese else 40
+    width = max(measure_text_cached(self._font_bold, line, size).x for line in lines)
+    if width > 200:
+      size = int(200 * size / width)
+    badge = rl.Rectangle(cx - 112, y, 224, size * len(lines) + 28)
+    rl.draw_rectangle_rounded(badge, 0.35, 10, rl.Color(8, 17, 25, 235))
+    rl.draw_rectangle_rounded_lines_ex(badge, 0.35, 10, 3, color)
+    for i, line in enumerate(lines):
+      width = measure_text_cached(self._font_bold, line, size).x
+      rl.draw_text_ex(self._font_bold, line, rl.Vector2(cx - width / 2, y + 14 + i * size), size, 0, color)
 
   def _render(self, rect: rl.Rectangle) -> None:
     super()._render(rect)

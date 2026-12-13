@@ -41,6 +41,7 @@ class TestEdgeTraffic:
 
   def test_longitudinal_required(self):
     assert not self.press(600, active=False)
+    assert not self.mode.selected
     assert not self.mode.enabled
     assert self.press(110, active=False)
     self.press(600)
@@ -50,6 +51,38 @@ class TestEdgeTraffic:
     self.sample(True)
     self.sample(available=False)
     assert not self.sample(False)
+
+  def test_brake_pause_and_manual_resume(self):
+    self.press(600)
+    for _ in range(3):
+      for _ in range(100):
+        assert not self.sample(active=False)
+        assert self.mode.selected and not self.mode.enabled
+      assert not self.sample(active=True)
+      assert self.mode.enabled
+    assert not self.press(600)
+    assert not self.mode.selected
+    self.sample(active=False)
+    self.sample(active=True)
+    assert not self.mode.enabled
+
+  @pytest.mark.parametrize("duration", [110, 500])
+  def test_cancel_while_paused(self, duration):
+    self.press(700)
+    self.sample(active=False)
+    assert self.mode.selected
+    assert self.press(duration, active=False) == (duration < 500)
+    self.sample(active=True)
+    assert not self.mode.selected and not self.mode.enabled
+
+  def test_no_memory_after_main_off_or_new_trip(self):
+    self.press(700)
+    self.sample(active=False)
+    assert self.mode.selected
+    assert not EdgeTrafficMode().selected
+    self.sample(available=False, active=False)
+    self.sample(active=True)
+    assert not self.mode.selected and not self.mode.enabled
 
   def test_unpaired_edges_and_stale_data(self):
     assert not self.sample(False)

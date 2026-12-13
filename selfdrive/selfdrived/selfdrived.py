@@ -731,6 +731,7 @@ class SelfdriveD(CruiseHelper):
     ss.experimentalMode = self.experimental_mode
     ss.personality = self.personality
     ss.trafficMode = self.edge_traffic is not None and self.edge_traffic.enabled and self.enabled
+    ss.trafficModeSelected = self.edge_traffic is not None and self.edge_traffic.selected
 
     ss.alertText1 = self.AM.current_alert.alert_text_1
     ss.alertText2 = self.AM.current_alert.alert_text_2
